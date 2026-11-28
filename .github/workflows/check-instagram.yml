@@ -34,27 +34,23 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Check insights permission
+      - name: Check insights token
         env:
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_INSIGHTS_TOKEN: ${{ secrets.IG_INSIGHTS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
         run: |
-          set +e -uo pipefail
-          echo "::add-mask::${IG_ACCESS_TOKEN}"
-          ok=0
-          try() {
-            label="$1"; url="$2"
-            code="$(curl -sS -o ins.json -w "%{http_code}" -H "Authorization: Bearer ${IG_ACCESS_TOKEN}" "$url")"
-            msg="$(python3 -c "import json;b=json.load(open(\"ins.json\"));e=b.get(\"error\") or {};print(\"data\" if \"data\" in b else (str(e.get(\"code\",\"\"))+\" \"+e.get(\"message\",\"\")[:150]))")"
-            echo "${label}: HTTP ${code} ${msg}"
-            if [ "$code" = "200" ]; then ok=1; fi
-          }
-          try "fb/account" "https://graph.facebook.com/v26.0/${IG_USER_ID}/insights?metric=reach&period=day"
-          try "ig/account" "https://graph.instagram.com/v26.0/${IG_USER_ID}/insights?metric=reach&period=day"
-          try "ig/me" "https://graph.instagram.com/v26.0/me/insights?metric=reach&period=day"
-          media="$(curl -sS -H "Authorization: Bearer ${IG_ACCESS_TOKEN}" "https://graph.facebook.com/v26.0/${IG_USER_ID}/media?limit=1" | python3 -c "import json,sys;d=json.load(sys.stdin).get(\"data\") or [{}];print(d[0].get(\"id\",\"\"))")"
-          if [ -n "$media" ]; then
-            try "fb/media" "https://graph.facebook.com/v26.0/${media}/insights?metric=reach,views"
-            try "ig/media" "https://graph.instagram.com/v26.0/${media}/insights?metric=reach,views"
-          fi
-          if [ "$ok" = 1 ]; then echo "OK: insights readable"; else echo "NG(insights): none worked"; exit 1; fi
+          set -euo pipefail
+          if [ -z "${IG_INSIGHTS_TOKEN}" ]; then echo "NG(insights): IG_INSIGHTS_TOKEN is not set"; exit 1; fi
+          echo "::add-mask::${IG_INSIGHTS_TOKEN}"
+          code="$(curl -sS -o ins.json -w "%{http_code}" -H "Authorization: Bearer ${IG_INSIGHTS_TOKEN}"             "https://graph.facebook.com/v26.0/${IG_USER_ID}/insights?metric=reach&period=day")"
+          python3 - "$code" <<'PY'
+          import json, sys
+          code = sys.argv[1]
+          body = json.load(open("ins.json"))
+          if code == "200" and "data" in body:
+              print("OK: insights readable")
+          else:
+              err = body.get("error") or {}
+              print(f"NG(insights): HTTP {code} {err.get('code', '')} {err.get('message', '')[:200]}")
+              sys.exit(1)
+          PY

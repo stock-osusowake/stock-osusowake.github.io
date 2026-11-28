@@ -39,7 +39,7 @@ jobs:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           echo "::add-mask::${IG_ACCESS_TOKEN}"
           ok=0
           try() {
@@ -47,7 +47,7 @@ jobs:
             code="$(curl -sS -o ins.json -w "%{http_code}" -H "Authorization: Bearer ${IG_ACCESS_TOKEN}" "$url")"
             msg="$(python3 -c "import json;b=json.load(open(\"ins.json\"));e=b.get(\"error\") or {};print(\"data\" if \"data\" in b else (str(e.get(\"code\",\"\"))+\" \"+e.get(\"message\",\"\")[:150]))")"
             echo "${label}: HTTP ${code} ${msg}"
-            [ "$code" = "200" ] && ok=1
+            if [ "$code" = "200" ]; then ok=1; fi
           }
           try "fb/account" "https://graph.facebook.com/v26.0/${IG_USER_ID}/insights?metric=reach&period=day"
           try "ig/account" "https://graph.instagram.com/v26.0/${IG_USER_ID}/insights?metric=reach&period=day"

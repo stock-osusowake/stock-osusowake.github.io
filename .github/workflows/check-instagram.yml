@@ -33,3 +33,25 @@ jobs:
               print(f"NG: HTTP {code} {err.get('type', '')} {err.get('message', '')[:200]}")
               sys.exit(1)
           PY
+
+      - name: Check insights permission
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::${IG_ACCESS_TOKEN}"
+          code="$(curl -sS -o ins.json -w '%{http_code}' \
+            -H "Authorization: Bearer ${IG_ACCESS_TOKEN}" \
+            "https://graph.facebook.com/v26.0/${IG_USER_ID}/insights?metric=reach&period=day")"
+          python3 - "$code" <<'PY'
+          import json, sys
+          code = sys.argv[1]
+          body = json.load(open("ins.json"))
+          if code == "200" and "data" in body:
+              print("OK: insights readable")
+          else:
+              err = (body.get("error") or {})
+              print(f"NG(insights): HTTP {code} {err.get('type', '')} {err.get('message', '')[:200]}")
+              sys.exit(1)
+          PY

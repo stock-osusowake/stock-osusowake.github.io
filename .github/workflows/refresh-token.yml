@@ -39,7 +39,7 @@ jobs:
           GH_TOKEN: ${{ secrets.BOT_PAT }}
         run: |
           set -euo pipefail
-          for wf in publish.yml refresh-token.yml; do
+          for wf in publish.yml refresh-token.yml weekly-stats.yml refresh-insights-token.yml; do
             gh api -X PUT "repos/${{ github.repository }}/actions/workflows/${wf}/enable"
           done
           echo "Scheduled workflows kept enabled."

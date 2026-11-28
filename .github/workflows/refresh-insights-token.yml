@@ -1,0 +1,126 @@
+name: refresh-insights-token
+
+# 数字用（読み取り専用）トークンの期限を毎月延長し、Secret IG_INSIGHTS_TOKEN を更新する。
+# 延長に失敗しても、投稿そのものには影響しない（土曜の数字まとめだけが止まる）。
+on:
+  schedule:
+    - cron: "7 0 1 * *"   # 毎月1日 09:07 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IG_INSIGHTS_TOKEN: ${{ secrets.IG_INSIGHTS_TOKEN }}
+      META_APP_ID: ${{ vars.META_APP_ID || secrets.META_APP_ID }}
+      META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+      BOT_PAT: ${{ secrets.BOT_PAT }}
+      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+      SLACK_CHANNEL: ${{ vars.SLACK_NOTICE_CHANNEL }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Mask secrets
+        run: |
+          for v in "$IG_INSIGHTS_TOKEN" "$META_APP_SECRET" "$BOT_PAT" "$SLACK_BOT_TOKEN"; do
+            if [ -n "$v" ]; then echo "::add-mask::$v"; fi
+          done
+
+      - name: Extend token
+        id: extend
+        run: |
+          set -uo pipefail
+          umask 077
+          rm -f resp.json new_token.txt status.txt
+          echo "failed" > status.txt
+          echo "不明なエラー" > reason.txt
+          if [ -z "${IG_INSIGHTS_TOKEN:-}" ] || [ -z "${META_APP_ID:-}" ] || [ -z "${META_APP_SECRET:-}" ]; then
+            echo "IG_INSIGHTS_TOKEN / META_APP_ID / META_APP_SECRET のどれかが未設定です" > reason.txt
+            exit 1
+          fi
+          code="$(curl -sS -G -o resp.json -w '%{http_code}' \
+            https://graph.facebook.com/v26.0/oauth/access_token \
+            --data-urlencode "grant_type=fb_exchange_token" \
+            --data-urlencode "client_id=${META_APP_ID}" \
+            --data-urlencode "client_secret=${META_APP_SECRET}" \
+            --data-urlencode "set_token_expires_in_60_days=true" \
+            --data-urlencode "fb_exchange_token=${IG_INSIGHTS_TOKEN}")" || code="000"
+          # 応答からトークンを取り出して別ファイルに保存（画面には出さない）。理由・期限は reason.txt / expiry.txt へ
+          python3 - "$code" <<'PY' || exit 1
+          import json, sys, datetime
+          code = sys.argv[1]
+          try:
+              body = json.load(open("resp.json"))
+          except Exception:
+              body = {}
+          token = body.get("access_token")
+          if code == "200" and token:
+              print("::add-mask::" + token)
+              with open("new_token.txt", "w") as f:
+                  f.write(token)
+              exp = body.get("expires_in")
+              if isinstance(exp, (int, float)) and exp > 0:
+                  jst = datetime.timezone(datetime.timedelta(hours=9))
+                  d = datetime.datetime.now(jst) + datetime.timedelta(seconds=int(exp))
+                  open("expiry.txt", "w").write(d.strftime("%Y/%m/%d"))
+              print("token extended")
+          else:
+              err = body.get("error") or {}
+              reason = f"Meta {err.get('type', '')} {err.get('code', '')} {err.get('message', '')}".strip()
+              if not err:
+                  reason = f"Meta HTTP {code}"
+              open("reason.txt", "w").write(reason[:150].replace("\n", " "))
+              print("extend failed: HTTP " + code)
+              sys.exit(1)
+          PY
+          rm -f resp.json
+          echo "extended" > status.txt
+
+      - name: Save new token to Secret
+        if: always() && hashFiles('new_token.txt') != ''
+        env:
+          GH_TOKEN: ${{ secrets.BOT_PAT }}
+        run: |
+          set -uo pipefail
+          if gh secret set IG_INSIGHTS_TOKEN --repo "${{ github.repository }}" < new_token.txt; then
+            echo "saved" > status.txt
+          else
+            echo "Secretの保存に失敗（BOT_PATの権限を確認）" > reason.txt
+            echo "failed" > status.txt
+          fi
+          rm -f new_token.txt
+
+      - name: Notify Slack
+        if: always()
+        run: |
+          set -u
+          rm -f new_token.txt
+          if [ -z "${SLACK_BOT_TOKEN:-}" ] || [ -z "${SLACK_CHANNEL:-}" ]; then echo "Slack not configured"; exit 0; fi
+          python3 - > slack.json <<'PY'
+          import json, os
+          def read(name, default=""):
+              try:
+                  return open(name, encoding="utf-8").read().strip()
+              except OSError:
+                  return default
+          if read("status.txt") == "saved":
+              exp = read("expiry.txt")
+              text = "🔑 数字用トークンを延長しました" + (f"（次の期限：{exp} ごろ）" if exp else "")
+          else:
+              reason = read("reason.txt", "不明なエラー")[:150]
+              text = (f"❌ 数字用トークンの延長に失敗しました。理由：{reason} "
+                      f"期限が切れると土曜の数字まとめが止まります（投稿には影響しません）。ログ：{os.environ['RUN_URL']}")
+          print(json.dumps({"channel": os.environ["SLACK_CHANNEL"], "text": text}, ensure_ascii=False))
+          PY
+          curl -sS -X POST https://slack.com/api/chat.postMessage \
+            -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            --data-binary @slack.json | python3 -c "import json,sys; r=json.load(sys.stdin); print('slack ok' if r.get('ok') else 'slack error: ' + str(r.get('error')))"
+
+      - name: Fail if extension failed
+        if: always()
+        run: |
+          [ "$(cat status.txt 2>/dev/null)" = "saved" ] || { echo "token refresh did not complete"; exit 1; }

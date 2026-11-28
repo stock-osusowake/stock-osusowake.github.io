@@ -20,3 +20,15 @@
 `publisher/` と `.github/workflows/publish.yml` は Instagram への予約投稿用です。設定は `SETUP.md` を参照してください。
 
 テスト: `cd publisher && python3 -m unittest`
+
+## 毎週の数字まとめ
+
+`.github/workflows/weekly-stats.yml` が、毎週土曜 9:30（日本時間）に、昨日までの7日間の数字（フォロワー数・リーチ・投稿ごとの再生数など）を Slack に知らせます。実行内容は `publisher/stats.py` です。記録は非公開リポジトリ `post-queue` の `stats/` に保存し、翌週のフォロワー増減の計算に使います。手動でも実行できます。
+
+必要な設定（名前のみ）: Secrets に `IG_INSIGHTS_TOKEN`（数字用の読み取り専用トークン）・`IG_USER_ID`・`BOT_PAT`・`SLACK_BOT_TOKEN`、Variables に `SLACK_NOTICE_CHANNEL`。
+
+## 数字用トークンの延長
+
+`.github/workflows/refresh-insights-token.yml` が、毎月1日 9:07（日本時間）に `IG_INSIGHTS_TOKEN` の期限を延長して Secret を更新し、結果を Slack に知らせます。失敗すると土曜の数字まとめが止まります（投稿には影響しません）。
+
+必要な設定（名前のみ）: Secrets に `IG_INSIGHTS_TOKEN`・`META_APP_SECRET`・`BOT_PAT`（このリポジトリの Secrets を書き込める権限）・`SLACK_BOT_TOKEN`、`META_APP_ID`（Variables か Secrets のどちらか。両方あれば Variables を使います）、Variables に `SLACK_NOTICE_CHANNEL`。

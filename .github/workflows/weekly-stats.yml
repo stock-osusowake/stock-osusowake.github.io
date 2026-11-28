@@ -1,0 +1,72 @@
+name: weekly-stats
+
+# 毎週土曜 09:30 JST に、直近7日間（昨日まで）の数字をまとめて Slack に知らせる。
+# 記録は post-queue の stats/ に保存する（先週比の計算に使う）。
+on:
+  schedule:
+    - cron: "30 0 * * 6"   # 土曜 09:30 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-stats
+  cancel-in-progress: false
+
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IG_INSIGHTS_TOKEN: ${{ secrets.IG_INSIGHTS_TOKEN }}
+      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+      BOT_PAT: ${{ secrets.BOT_PAT }}
+    steps:
+      - name: Mask secrets
+        run: |
+          for v in "$IG_INSIGHTS_TOKEN" "$SLACK_BOT_TOKEN" "$BOT_PAT"; do
+            if [ -n "$v" ]; then echo "::add-mask::$v"; fi
+          done
+
+      - uses: actions/checkout@v4
+
+      - name: Checkout queue (private)
+        uses: actions/checkout@v4
+        with:
+          repository: stock-osusowake/post-queue
+          token: ${{ secrets.BOT_PAT }}
+          path: queue-checkout
+
+      - name: Collect weekly stats
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          SLACK_CHANNEL: ${{ vars.SLACK_NOTICE_CHANNEL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 publisher/stats.py --queue-dir queue-checkout --out-json slack.json
+
+      - name: Save stats record (private queue repo)
+        run: |
+          set -euo pipefail
+          git -C queue-checkout config user.name "stock-osusowake-bot"
+          git -C queue-checkout config user.email "bot@users.noreply.github.com"
+          git -C queue-checkout add stats
+          if git -C queue-checkout diff --cached --quiet; then echo "no change"; exit 0; fi
+          git -C queue-checkout commit -q -m "chore: weekly stats"
+          git -C queue-checkout pull -q --rebase
+          git -C queue-checkout push -q
+
+      # SLACK_BOT_TOKEN か SLACK_NOTICE_CHANNEL が無ければ何もしない
+      - name: Notify Slack
+        if: always()
+        run: |
+          set -u
+          if [ -z "${SLACK_BOT_TOKEN:-}" ]; then echo "Slack not configured"; exit 0; fi
+          if [ ! -s slack.json ]; then echo "no message"; exit 0; fi
+          if ! python3 -c "import json,sys; sys.exit(0 if json.load(open('slack.json')).get('channel') else 1)"; then
+            echo "Slack channel not configured"; exit 0
+          fi
+          curl -sS -X POST https://slack.com/api/chat.postMessage \
+            -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            --data-binary @slack.json | python3 -c "import json,sys; r=json.load(sys.stdin); print('slack ok' if r.get('ok') else 'slack error: ' + str(r.get('error')))"

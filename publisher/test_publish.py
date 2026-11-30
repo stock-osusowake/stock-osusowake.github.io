@@ -125,16 +125,42 @@ class TestSelect(Base):
         qd = make_queue(self.tmp)
         out = os.path.join(self.tmp, "out.txt")
         env = {"GITHUB_OUTPUT": out}
-        self.assertEqual(P.run_select(qd, env, now_fn=lambda: jst(10)), 0)
+        self.assertEqual(P.run_select(qd, env, now_fn=lambda: jst(20, 35)), 0)
         text = open(out).read()
         self.assertIn("has_post=true", text)
         self.assertIn("video=videos/a.mp4", text)
         open(out, "w").close()
-        P.run_select(qd, env, now_fn=lambda: jst(10, d=29))
+        P.run_select(qd, env, now_fn=lambda: jst(20, 35, d=29))
         self.assertIn("has_post=false", open(out).read())
 
 
+    def test_early_run_skipped(self):
+        qd = make_queue(self.tmp)
+        out = os.path.join(self.tmp, "out.txt")
+        env = {"GITHUB_OUTPUT": out}
+        self.assertEqual(P.run_select(qd, env, now_fn=lambda: jst(4, 30)), 0)
+        self.assertIn("has_post=false", open(out).read())
+        self.assertEqual(self.post(qd)["status"], "approved")
+
+    def test_early_run_dry_still_selects(self):
+        qd = make_queue(self.tmp)
+        out = os.path.join(self.tmp, "out.txt")
+        env = {"GITHUB_OUTPUT": out, "DRY_RUN": "1"}
+        self.assertEqual(P.run_select(qd, env, now_fn=lambda: jst(4, 30)), 0)
+        self.assertIn("has_post=true", open(out).read())
+
+
 class TestPublish(Base):
+    def test_long_wait_abandons_without_failure(self):
+        qd = make_queue(self.tmp)
+        clock = Clock(jst(4, 30))
+        meta = FakeMeta(clock)
+        self.assertEqual(self.run_pub(qd, clock, meta), 0)
+        self.assertIsNone(meta.publish_time)
+        p = self.post(qd)
+        self.assertEqual(p["status"], "approved")
+        self.assertEqual(p["attempts"], 0)
+
     def test_waits_until_21(self):
         qd = make_queue(self.tmp)
         clock = Clock(jst(20, 45))

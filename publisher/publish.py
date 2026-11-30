@@ -27,6 +27,8 @@ API_HOST = os.environ.get("IG_API_HOST", "graph.facebook.com")
 GRAPH = f"https://{API_HOST}/{API_VERSION}"
 JST = timezone(timedelta(hours=9))
 PUBLISH_AT = dtime(21, 0)
+EARLY_CUTOFF = dtime(20, 0)   # これより前（JST）の select は何もしない
+MAX_WAIT = 45 * 60            # 秒。公開時刻までこれより長く待つ場合は公開せず終了
 MAX_ATTEMPTS = 3
 POLL_INTERVAL = 45          # 秒（30〜60秒）
 POLL_TIMEOUT = 600          # 秒
@@ -279,6 +281,13 @@ def write_summary(env, lines):
 # ---------- モード ----------
 
 def run_select(queue_dir, env, now_fn=now_jst):
+    dry = env.get("DRY_RUN") in ("1", "true", "TRUE")
+    if not dry and now_fn().astimezone(JST).time() < EARLY_CUTOFF:
+        log("20時より前のため今回は何もしません（遅れて動いた予約実行など）")
+        if env.get("GITHUB_OUTPUT"):
+            with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                f.write("has_post=false\n")
+        return 0
     queue = load_queue(queue_dir)
     today = now_fn().date()
     for p in stale_posts(queue, today):
@@ -357,6 +366,9 @@ def run_publish(queue_dir, video_url, env, requester=None, sleep=time.sleep, now
         # dry run では sleep が何もしないため、21:00 まで待つと CPU を使い続けてしまう。待たずに進める
         if not dry:
             target = datetime.combine(today, PUBLISH_AT, tzinfo=JST)
+            if (target - now_fn()).total_seconds() > MAX_WAIT:
+                log("公開時刻まで45分以上あるため今回は公開しません（approvedのまま残します）")
+                return 0
             wait_until(target, now_fn, sleep)
 
         if now_fn().astimezone(JST).date() != today:

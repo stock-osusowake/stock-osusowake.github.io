@@ -112,6 +112,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -u
+          if [ "${JOB_STATUS:-}" = "cancelled" ]; then echo "cancelled; no Slack notice"; exit 0; fi
           if [ -z "${SLACK_BOT_TOKEN:-}" ] || [ -z "${SLACK_CHANNEL:-}" ]; then echo "Slack not configured"; exit 0; fi
           python3 - > slack.json <<'PY'
           import json, os, datetime

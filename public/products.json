@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-26",
+  "updated": "2026-12-05",
   "products": [
     {
       "no": 1,
@@ -29,6 +29,16 @@
       "url": "https://www.amazon.co.jp/dp/B0HLRY2RTP?tag=stockosusowak-22",
       "label": "期間限定",
       "until": "2026-12-10",
+      "active": true
+    },
+    {
+      "no": 4,
+      "id": "kairo-nukunuku",
+      "name": "ホッカイロ 貼らない 30個入",
+      "description": "寒い朝の外出に、ポケットにひとつ入れておく安心を。",
+      "url": "https://www.amazon.co.jp/dp/B0156C90S4?tag=stockosusowak-22",
+      "label": null,
+      "until": null,
       "active": true
     }
   ]
